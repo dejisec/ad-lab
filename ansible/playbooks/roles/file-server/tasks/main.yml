@@ -1,0 +1,66 @@
+---
+- name: Install File Server features
+  ansible.windows.win_feature:
+    name:
+      - FileAndStorage-Services
+      - File-Services
+      - FS-FileServer
+      - FS-Resource-Manager
+      - FS-VSS-Agent
+    state: present
+    include_management_tools: true
+  register: fileserver_install
+
+- name: Reboot if File Server installation requires it
+  ansible.windows.win_reboot:
+    reboot_timeout: 600
+  when: fileserver_install.reboot_required
+
+- name: Create shared directories
+  ansible.windows.win_file:
+    path: "{{ item }}"
+    state: directory
+  loop:
+    - "{{ lookup('env', 'SHARES_PUBLIC_PATH') }}"
+    - "{{ lookup('env', 'SHARES_DEPARTMENTS_PATH') }}\\IT"
+    - "{{ lookup('env', 'SHARES_DEPARTMENTS_PATH') }}\\HR"
+    - "{{ lookup('env', 'SHARES_DEPARTMENTS_PATH') }}\\Finance"
+    - "{{ lookup('env', 'SHARES_BASE_PATH') }}\\Users"
+
+- name: Create file shares
+  ansible.windows.win_share:
+    name: "{{ item.name }}"
+    path: "{{ item.path }}"
+    description: "{{ item.description }}"
+    full: "Domain Admins"
+    change: "Domain Users"
+    state: present
+  loop:
+    - { name: "Public", path: "{{ lookup('env', 'SHARES_PUBLIC_PATH') }}", description: "Public shared folder" }
+    - { name: "IT", path: "{{ lookup('env', 'SHARES_DEPARTMENTS_PATH') }}\\IT", description: "IT Department files" }
+    - { name: "HR", path: "{{ lookup('env', 'SHARES_DEPARTMENTS_PATH') }}\\HR", description: "HR Department files" }
+    - { name: "Finance", path: "{{ lookup('env', 'SHARES_DEPARTMENTS_PATH') }}\\Finance", description: "Finance Department files" }
+    - { name: "Users", path: "{{ lookup('env', 'SHARES_BASE_PATH') }}\\Users", description: "User home directories" }
+
+- name: Configure NTFS permissions for shared folders
+  ansible.windows.win_shell: |
+    icacls "{{ lookup('env', 'SHARES_DEPARTMENTS_PATH') }}\\IT" /grant "Domain Users:(OI)(CI)(RX)" "IT Group:(OI)(CI)(F)"
+    icacls "{{ lookup('env', 'SHARES_DEPARTMENTS_PATH') }}\\HR" /grant "Domain Users:(OI)(CI)(RX)" "HR Group:(OI)(CI)(F)"
+    icacls "{{ lookup('env', 'SHARES_DEPARTMENTS_PATH') }}\\Finance" /grant "Domain Users:(OI)(CI)(RX)" "Finance Group:(OI)(CI)(F)"
+    icacls "{{ lookup('env', 'SHARES_BASE_PATH') }}\\Users" /grant "Domain Users:(OI)(CI)(M)" "Authenticated Users:(OI)(CI)(RX)"
+  register: ntfs_permissions
+  failed_when: false
+
+- name: Enable File Server Resource Manager quotas
+  ansible.windows.win_shell: |
+    Import-Module FileServerResourceManager
+    $template = New-FsrmQuotaTemplate -Name "User Quota" -Size 1GB -Description "1GB quota for user directories"
+  register: quota_template
+  failed_when: quota_template.rc != 0 and "already exists" not in quota_template.stderr
+
+- name: Configure file screening
+  ansible.windows.win_shell: |
+    Import-Module FileServerResourceManager
+    New-FsrmFileGroup -Name "Executable Files" -IncludePattern @("*.exe","*.com","*.cmd","*.bat") -Description "Executable file types"
+  register: file_screening
+  failed_when: file_screening.rc != 0 and "already exists" not in file_screening.stderr

@@ -1,0 +1,43 @@
+---
+- name: Install DHCP Server feature
+  ansible.windows.win_feature:
+    name: DHCP
+    state: present
+    include_management_tools: true
+  register: dhcp_install
+
+- name: Reboot if DHCP Server installation requires it
+  ansible.windows.win_reboot:
+    reboot_timeout: 600
+  when: dhcp_install.reboot_required
+
+- name: Configure DHCP scope
+  ansible.windows.win_shell: |
+    $scopeExists = Get-DhcpServerv4Scope -ScopeId "{{ lookup('env', 'DHCP_SCOPE_ID') }}" -ErrorAction SilentlyContinue
+    if (-not $scopeExists) {
+      Add-DhcpServerv4Scope -Name "{{ lookup('env', 'DHCP_SCOPE_NAME') }}" -StartRange "{{ lookup('env', 'DHCP_START_RANGE') }}" -EndRange "{{ lookup('env', 'DHCP_END_RANGE') }}" -SubnetMask "{{ lookup('env', 'DHCP_SUBNET_MASK') }}" -Description "DHCP scope for lab environment"
+      Set-DhcpServerv4OptionValue -ScopeId "{{ lookup('env', 'DHCP_SCOPE_NETWORK') }}" -Router "{{ lookup('env', 'DHCP_ROUTER_IP') }}" -DnsServer "{{ lookup('env', 'DC_PRIVATE_IP') }}" -DnsDomain "{{ lookup('env', 'DOMAIN_NAME') }}"
+    }
+  vars:
+    domain_name: "{{ lookup('env', 'DOMAIN_NAME') }}"
+  register: dhcp_scope
+
+- name: Authorize DHCP server in Active Directory
+  ansible.windows.win_shell: |
+    $server = Get-DhcpServerInDC -ErrorAction SilentlyContinue
+    if (-not $server) {
+      Add-DhcpServerInDC -DnsName "{{ ansible_fqdn }}" -IPAddress "{{ ansible_default_ipv4.address }}"
+    }
+  register: dhcp_auth
+  failed_when: dhcp_auth.rc != 0 and "already authorized" not in dhcp_auth.stderr
+
+- name: Start and enable DHCP service
+  ansible.windows.win_service:
+    name: DHCPServer
+    state: started
+    start_mode: auto
+
+- name: Configure DHCP server settings
+  ansible.windows.win_shell: |
+    Set-DhcpServerv4DnsSetting -ComputerName "{{ ansible_hostname }}" -DynamicUpdates Always -NameProtection $true
+  register: dhcp_dns_settings

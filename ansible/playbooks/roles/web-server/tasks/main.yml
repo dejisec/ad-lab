@@ -1,0 +1,138 @@
+---
+- name: Install IIS Web Server features
+  ansible.windows.win_feature:
+    name:
+      - IIS-WebServerRole
+      - IIS-WebServer
+      - IIS-CommonHttpFeatures
+      - IIS-HttpErrors
+      - IIS-HttpLogging
+      - IIS-RequestFiltering
+      - IIS-StaticContent
+      - IIS-DefaultDocument
+      - IIS-DirectoryBrowsing
+      - IIS-ASPNET45
+      - IIS-NetFxExtensibility45
+      - IIS-ISAPIExtensions
+      - IIS-ISAPIFilter
+      - IIS-ApplicationDevelopment
+      - IIS-WebSockets
+      - IIS-ApplicationInit
+      - IIS-Security
+      - IIS-BasicAuthentication
+      - IIS-WindowsAuthentication
+      - IIS-IISCertificateMappingAuthentication
+      - IIS-ManagementConsole
+    state: present
+    include_management_tools: true
+  register: iis_install
+
+- name: Reboot if IIS installation requires it
+  ansible.windows.win_reboot:
+    reboot_timeout: 600
+  when: iis_install.reboot_required
+
+- name: Create web application directories
+  ansible.windows.win_file:
+    path: "{{ item }}"
+    state: directory
+  loop:
+    - "{{ lookup('env', 'INTRANET_PATH') }}"
+    - "{{ lookup('env', 'APPS_PATH') }}"
+    - "{{ lookup('env', 'IIS_LOGS_PATH') }}"
+
+- name: Create default intranet page
+  ansible.windows.win_copy:
+    content: |
+      <!DOCTYPE html>
+      <html>
+      <head>
+          <title>{{ domain_name | upper }} Intranet</title>
+          <style>
+              body { font-family: Arial, sans-serif; margin: 40px; }
+              .header { background-color: #0078d4; color: white; padding: 20px; text-align: center; }
+              .content { padding: 20px; }
+              .service-links { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 20px; }
+              .service-card { border: 1px solid #ddd; padding: 15px; border-radius: 5px; width: 200px; }
+          </style>
+      </head>
+      <body>
+          <div class="header">
+              <h1>{{ domain_name | upper }} Corporate Intranet</h1>
+          </div>
+          <div class="content">
+              <h2>Welcome to the Corporate Network</h2>
+              <p>This is the internal company portal for {{ domain_name }}.</p>
+
+              <div class="service-links">
+                  <div class="service-card">
+                      <h3>File Server</h3>
+                      <p>Access shared files and documents</p>
+                      <a href="\\\\srv1\\public">Public Share</a>
+                  </div>
+                  <div class="service-card">
+                      <h3>Help Desk</h3>
+                      <p>IT Support and Resources</p>
+                      <a href="/helpdesk">Support Portal</a>
+                  </div>
+                  <div class="service-card">
+                      <h3>Applications</h3>
+                      <p>Internal business applications</p>
+                      <a href="/apps">App Portal</a>
+                  </div>
+              </div>
+          </div>
+      </body>
+      </html>
+    dest: "{{ lookup('env', 'INTRANET_PATH') }}\\index.html"
+  vars:
+    domain_name: "{{ lookup('env', 'DOMAIN_NAME') }}"
+
+- name: Create IIS application pools
+  community.windows.win_iis_webapppool:
+    name: "{{ item.name }}"
+    state: present
+    attributes:
+      processModel.identityType: ApplicationPoolIdentity
+      processModel.loadUserProfile: true
+      recycling.periodicRestart.time: "1.05:00:00"
+  loop:
+    - { name: "IntranetPool" }
+    - { name: "AppsPool" }
+
+- name: Create IIS websites
+  community.windows.win_iis_website:
+    name: "{{ item.name }}"
+    state: present
+    port: "{{ item.port }}"
+    physical_path: "{{ item.path }}"
+    application_pool: "{{ item.pool }}"
+  loop:
+    - { name: "Intranet", port: "{{ lookup('env', 'INTRANET_PORT') }}", path: "{{ lookup('env', 'INTRANET_PATH') }}", pool: "IntranetPool" }
+    - { name: "Apps", port: "{{ lookup('env', 'APPS_PORT') }}", path: "{{ lookup('env', 'APPS_PATH') }}", pool: "AppsPool" }
+
+- name: Configure IIS logging
+  ansible.windows.win_shell: |
+    Import-Module WebAdministration
+    Set-WebConfigurationProperty -Filter "system.webServer/httpLogging" -Name directory -Value "{{ lookup('env', 'IIS_LOGS_PATH') }}" -PSPath "IIS:\\"
+    Set-WebConfigurationProperty -Filter "system.webServer/httpLogging" -Name enabled -Value $true -PSPath "IIS:\\"
+  register: iis_logging
+
+- name: Configure Windows Authentication
+  ansible.windows.win_shell: |
+    Import-Module WebAdministration
+    Set-WebConfigurationProperty -Filter "/system.webServer/security/authentication/windowsAuthentication" -Name enabled -Value $true -PSPath "IIS:\\Sites\\Intranet"
+    Set-WebConfigurationProperty -Filter "/system.webServer/security/authentication/anonymousAuthentication" -Name enabled -Value $false -PSPath "IIS:\\Sites\\Intranet"
+  register: windows_auth
+
+- name: Open firewall ports for web services
+  community.windows.win_firewall_rule:
+    name: "{{ item.name }}"
+    localport: "{{ item.port }}"
+    action: allow
+    direction: in
+    protocol: tcp
+    state: present
+  loop:
+    - { name: "Intranet HTTP", port: "{{ lookup('env', 'INTRANET_PORT') }}" }
+    - { name: "Apps HTTP", port: "{{ lookup('env', 'APPS_PORT') }}" }

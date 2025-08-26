@@ -1,0 +1,9 @@
+---
+- name: Deploy Workstation
+  hosts: workstations
+  gather_facts: true
+
+  tasks:
+    - name: Include workstation role
+      ansible.builtin.include_role:
+        name: workstation

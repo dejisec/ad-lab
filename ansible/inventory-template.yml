@@ -1,0 +1,42 @@
+all:
+  vars:
+    ansible_connection: winrm
+    ansible_user: "{{ lookup('env', 'DOMAIN_ADMIN') }}"
+    ansible_password: "{{ lookup('env', 'DOMAIN_PASSWORD') }}"
+    ansible_winrm_server_cert_validation: ignore
+    ansible_winrm_transport: "{{ lookup('env', 'ANSIBLE_WINRM_TRANSPORT') | default('basic') }}"
+    ansible_winrm_port: "{{ lookup('env', 'ANSIBLE_WINRM_PORT') | default('5985') }}"
+    ansible_winrm_scheme: "{{ lookup('env', 'ANSIBLE_WINRM_SCHEME') | default('http') }}"
+    ansible_winrm_operation_timeout_sec: "{{ lookup('env', 'ANSIBLE_WINRM_OPERATION_TIMEOUT') | default('60') }}"
+    ansible_winrm_read_timeout_sec: "{{ lookup('env', 'ANSIBLE_WINRM_READ_TIMEOUT') | default('90') }}"
+    ansible_winrm_message_encryption: auto
+    domain_users: '{{ lookup("env", "DOMAIN_USERS_JSON") }}'
+    domain_name: "{{ lookup('env', 'DOMAIN_NAME') }}"
+    domain_netbios_name: "{{ lookup('env', 'DOMAIN_NETBIOS_NAME') }}"
+    domain_admin: "{{ lookup('env', 'DOMAIN_ADMIN') }}"
+    domain_password: "{{ lookup('env', 'DOMAIN_PASSWORD') }}"
+    safe_mode_password: "{{ lookup('env', 'DOMAIN_PASSWORD') }}"
+    dc_private_ip: "{{ lookup('env', 'DC_PRIVATE_IP') }}"
+    primary_dns_server: "{{ lookup('env', 'PRIMARY_DNS_SERVER') }}"
+    secondary_dns_server: "{{ lookup('env', 'SECONDARY_DNS_SERVER') }}"
+
+  children:
+    domain_controllers:
+      hosts:
+        # Dynamic DC hosts will be added here by the deployment system
+
+    primary_dc:
+      hosts:
+        # First DC will be added here by the deployment system
+
+    additional_dc:
+      hosts:
+        # Additional DCs will be added here by the deployment system
+
+    workstations:
+      hosts:
+        # Dynamic workstation hosts will be added here by the deployment system
+
+    servers:
+      hosts:
+        # Dynamic server hosts will be added here by the deployment system

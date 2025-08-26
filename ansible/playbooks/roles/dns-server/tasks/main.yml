@@ -1,0 +1,36 @@
+---
+- name: Install DNS Server feature
+  ansible.windows.win_feature:
+    name: DNS
+    state: present
+  register: dns_install
+
+- name: Reboot if DNS Server installation requires it
+  ansible.windows.win_reboot:
+    reboot_timeout: 600
+  when: dns_install.reboot_required
+
+- name: Configure DNS forwarders
+  ansible.windows.win_shell: |
+    Add-DnsServerForwarder -IPAddress {{ lookup('env', 'DNS_FORWARDER_PRIMARY') }},{{ lookup('env', 'DNS_FORWARDER_SECONDARY') }} -PassThru
+  register: dns_forwarders
+  failed_when: dns_forwarders.rc != 0 and "already exists" not in dns_forwarders.stderr
+
+- name: Create DNS zones for lab environment
+  ansible.windows.win_shell: |
+    if (-not (Get-DnsServerZone -Name "{{ lookup('env', 'LAB_DNS_ZONE') }}" -ErrorAction SilentlyContinue)) {
+      Add-DnsServerPrimaryZone -Name "{{ lookup('env', 'LAB_DNS_ZONE') }}" -ZoneFile "{{ lookup('env', 'LAB_DNS_ZONE') }}.dns"
+    }
+  register: create_zone
+
+- name: Configure DNS settings
+  ansible.windows.win_shell: |
+    Set-DnsServerSetting -EnableDnsSec $false
+    Set-DnsServerSetting -AllowUpdate $true
+  register: dns_settings
+
+- name: Start and enable DNS service
+  ansible.windows.win_service:
+    name: DNS
+    state: started
+    start_mode: auto

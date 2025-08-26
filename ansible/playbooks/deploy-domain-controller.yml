@@ -1,0 +1,17 @@
+---
+- name: Deploy Domain Controller
+  hosts: domain_controllers
+  gather_facts: true
+
+  module_defaults:
+    microsoft.ad.ou:
+      domain_username: "{{ domain_netbios_name }}\\{{ ansible_user }}"
+      domain_password: "{{ ansible_password }}"
+    microsoft.ad.user:
+      domain_username: "{{ domain_netbios_name }}\\{{ ansible_user }}"
+      domain_password: "{{ ansible_password }}"
+
+  tasks:
+    - name: Include domain controller role
+      ansible.builtin.include_role:
+        name: domain-controller

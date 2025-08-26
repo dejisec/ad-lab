@@ -1,0 +1,51 @@
+all:
+  vars:
+    ansible_connection: winrm
+    ansible_winrm_server_cert_validation: ignore
+    ansible_winrm_transport: basic
+    ansible_winrm_port: 5985
+    ansible_winrm_scheme: http
+    ansible_winrm_operation_timeout_sec: 60
+    ansible_winrm_read_timeout_sec: 90
+    ansible_winrm_message_encryption: auto
+    domain_users:
+      - identity: phil.foden
+        firstname: Phil
+        surname: Foden
+        password: "{{ lookup('env', 'ADMIN_PASSWORD') }}"
+      - identity: jeremy.doku
+        firstname: Jeremy
+        surname: Doku
+        password: "{{ lookup('env', 'ADMIN_PASSWORD') }}"
+
+  children:
+    domain_controllers:
+      hosts:
+        etihad-dc01:
+          ansible_host: "{{ lookup('env', 'DC_PRIVATE_IP') }}"
+          ansible_user: "{{ lookup('env', 'ADMIN_USERNAME') }}"
+          ansible_password: "{{ lookup('env', 'ADMIN_PASSWORD') }}"
+          domain_name: "{{ lookup('env', 'DOMAIN_NAME') }}"
+          domain_netbios_name: "{{ lookup('env', 'DOMAIN_NETBIOS_NAME') }}"
+          safe_mode_password: "{{ lookup('env', 'ADMIN_PASSWORD') }}"
+
+    workstations:
+      hosts:
+        doku-pc01:
+          ansible_host: "{{ lookup('env', 'WORKSTATION1_PRIVATE_IP') }}"
+          ansible_user: "{{ lookup('env', 'ADMIN_USERNAME') }}"
+          ansible_password: "{{ lookup('env', 'ADMIN_PASSWORD') }}"
+          domain_name: "{{ lookup('env', 'DOMAIN_NAME') }}"
+          domain_netbios_name: "{{ lookup('env', 'DOMAIN_NETBIOS_NAME') }}"
+          domain_admin: "{{ lookup('env', 'ADMIN_USERNAME') }}"
+          domain_password: "{{ lookup('env', 'ADMIN_PASSWORD') }}"
+          dc_private_ip: "{{ lookup('env', 'DC_PRIVATE_IP') }}"
+        doku-pc02:
+          ansible_host: "{{ lookup('env', 'WORKSTATION2_PRIVATE_IP') }}"
+          ansible_user: "{{ lookup('env', 'ADMIN_USERNAME') }}"
+          ansible_password: "{{ lookup('env', 'ADMIN_PASSWORD') }}"
+          domain_name: "{{ lookup('env', 'DOMAIN_NAME') }}"
+          domain_netbios_name: "{{ lookup('env', 'DOMAIN_NETBIOS_NAME') }}"
+          domain_admin: "{{ lookup('env', 'ADMIN_USERNAME') }}"
+          domain_password: "{{ lookup('env', 'ADMIN_PASSWORD') }}"
+          dc_private_ip: "{{ lookup('env', 'DC_PRIVATE_IP') }}"

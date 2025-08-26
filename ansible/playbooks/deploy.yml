@@ -1,0 +1,218 @@
+---
+
+- name: Deploy Primary Domain Controller
+  hosts: primary_dc
+  become: false
+  vars:
+    is_primary_dc: true
+  roles:
+    - domain-controller
+  tags:
+    - domain_controller
+    - primary_dc
+
+- name: Deploy Additional Domain Controllers
+  hosts: additional_dc
+  become: false
+  vars:
+    is_primary_dc: false
+  tasks:
+    - name: Deploy domain controller role
+      ansible.builtin.include_role:
+        name: domain-controller
+      when: groups['additional_dc'] is defined and groups['additional_dc']|length > 0
+  tags:
+    - domain_controller
+    - additional_dc
+
+- name: Create Active Directory Structure
+  hosts: primary_dc
+  become: false
+  tasks:
+    - name: Wait for AD services to be ready
+      ansible.windows.win_shell: |
+        $ErrorActionPreference = "Stop"
+        $maxAttempts = 10
+        $delay = 10
+        for ($i = 1; $i -le $maxAttempts; $i++) {
+          try {
+            Get-ADDomain -ErrorAction Stop | Out-Null
+            Write-Output "AD services are ready"
+            exit 0
+          } catch {
+            Write-Output "Waiting for AD services... (attempt $i of $maxAttempts)"
+            Start-Sleep -Seconds $delay
+          }
+        }
+        Write-Error "AD services not ready after timeout"
+        exit 1
+      changed_when: false
+
+    - name: Create organizational units
+      microsoft.ad.ou:
+        name: "{{ item }}"
+        path: "DC={{ domain_name.split('.')[0] }},DC={{ domain_name.split('.')[1] }}"
+        state: present
+      loop:
+        - "Servers"
+        - "Workstations"
+        - "Service Accounts"
+        - "Groups"
+  tags:
+    - ad_structure
+    - organizational_units
+
+- name: Deploy Server Roles
+  hosts: servers
+  become: false
+  serial: 1
+  tasks:
+    - block:
+        - name: Join servers to domain first
+          ansible.builtin.include_role:
+            name: domain-join
+          vars:
+            target_ou: "OU=Servers"
+
+        - name: Install DNS Server role
+          ansible.builtin.include_role:
+            name: dns-server
+          when: server_roles is defined and 'dns' in server_roles
+
+        - name: Install DHCP Server role
+          ansible.builtin.include_role:
+            name: dhcp-server
+          when: server_roles is defined and 'dhcp' in server_roles
+
+        - name: Install File Server role
+          ansible.builtin.include_role:
+            name: file-server
+          when: server_roles is defined and 'fileserver' in server_roles
+
+        - name: Install Web Server role
+          ansible.builtin.include_role:
+            name: web-server
+          when: server_roles is defined and 'iis' in server_roles
+
+        - name: Install SQL Server
+          ansible.builtin.include_role:
+            name: sql-server
+          when: server_roles is defined and 'sql' in server_roles
+      when: groups['servers'] is defined and groups['servers']|length > 0
+
+  tags:
+    - servers
+
+- name: Deploy Workstations
+  hosts: workstations
+  become: false
+  serial: "{{ (groups['workstations']|length / 3) | round(0, 'ceil') | int }}"
+  roles:
+    - workstation
+  tags:
+    - workstations
+
+- name: Post-deployment Configuration
+  hosts: primary_dc
+  become: false
+  tasks:
+    - name: Create additional domain groups
+      microsoft.ad.group:
+        name: "{{ item.name }}"
+        path: "OU=Groups,DC={{ domain_name.split('.')[0] }},DC={{ domain_name.split('.')[1] }}"
+        scope: "{{ item.scope | default('global') }}"
+        type: "{{ item.type | default('security') }}"
+        description: "{{ item.description }}"
+        state: present
+      loop:
+        - {
+            name: "IT Administrators",
+            description: "IT Department Administrators",
+          }
+        - { name: "HR Users", description: "Human Resources Department" }
+        - { name: "Finance Users", description: "Finance Department" }
+        - {
+            name: "File Server Users",
+            description: "Users with file server access",
+          }
+        - {
+            name: "Web Server Admins",
+            description: "Web server administrators",
+          }
+        - {
+            name: "DHCP Administrators",
+            description: "DHCP server administrators",
+          }
+        - {
+            name: "DNS Administrators",
+            description: "DNS server administrators",
+          }
+      delegate_to: "{{ groups['primary_dc'][0] }}"
+
+    - name: Create service accounts
+      microsoft.ad.user:
+        identity: "{{ item.name }}"
+        firstname: "{{ item.firstname }}"
+        surname: "{{ item.surname }}"
+        password: "{{ service_account_password | default(admin_password) }}"
+        path: "OU=Service Accounts,DC={{ domain_name.split('.')[0] }},DC={{ domain_name.split('.')[1] }}"
+        enabled: true
+        password_never_expires: true
+        user_cannot_change_password: true
+        description: "{{ item.description }}"
+        state: present
+      loop:
+        - {
+            name: "svc_sql",
+            firstname: "SQL",
+            surname: "Service",
+            description: "SQL Server service account",
+          }
+        - {
+            name: "svc_iis",
+            firstname: "IIS",
+            surname: "Service",
+            description: "IIS application pool service account",
+          }
+        - {
+            name: "svc_backup",
+            firstname: "Backup",
+            surname: "Service",
+            description: "Backup service account",
+          }
+      delegate_to: "{{ groups['primary_dc'][0] }}"
+      when: groups['servers'] is defined and groups['servers']|length > 0
+
+    - name: Display deployment summary
+      ansible.builtin.debug:
+        msg: |
+          ===========================================
+          AD Lab Deployment Complete!
+          ===========================================
+          Domain Controllers: {{ groups['primary_dc']|length + (groups['additional_dc']|length if groups['additional_dc'] is defined else 0) }}
+          Workstations: {{ groups['workstations']|length if groups['workstations'] is defined else 0 }}
+          Servers: {{ groups['servers']|length if groups['servers'] is defined else 0 }}
+
+          Domain: {{ domain_name }}
+
+          Organizational Units Created:
+          - Servers
+          - Workstations
+          - Service Accounts
+          - Groups
+
+          Security Groups Created:
+          - IT Administrators
+          - HR Users
+          - Finance Users
+          - File Server Users
+          - Web Server Admins
+          - DHCP Administrators
+          - DNS Administrators
+
+          {% if groups['servers'] is defined and groups['servers']|length > 0 %}
+          Servers: {{ groups['servers']|join(', ') }}
+          {% endif %}
+          ===========================================
+  tags:
+    - post_deployment
